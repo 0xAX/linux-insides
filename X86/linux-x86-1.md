@@ -1,262 +1,323 @@
-Paging
-================================================================================
+# Global Descriptor Table
 
-Introduction
---------------------------------------------------------------------------------
+This part is the beginning of our journey through the concepts that we frequently encounter while learning about the Linux kernel for the [x86_64](https://en.wikipedia.org/wiki/X86-64) architecture. We will start by looking at a mechanism that has been a part of this architecture for a long time - memory segmentation.
 
-In the fifth [part](https://0xax.gitbook.io/linux-insides/summary/booting/linux-bootstrap-5) of the series `Linux kernel booting process` we learned about what the kernel does in its earliest stage. In the next step the kernel will initialize different things like `initrd` mounting, lockdep initialization, and many many other things, before we can see how the kernel runs the first init process.
+Before a processor can execute instructions or access data in memory, there must be a mechanism that defines how memory is organized and how it can be accessed. The x86 architecture provides two mechanisms for memory management:
 
-Yeah, there will be many different things, but many many and once again many work with **memory**.
+- [segmentation](https://en.wikipedia.org/wiki/Memory_segmentation)
+- [paging](https://en.wikipedia.org/wiki/Memory_paging)
 
-In my view, memory management is one of the most complex parts of the Linux kernel and system programming in general. This is why we need to get acquainted with paging, before we proceed with the kernel initialization stuff.
+Paging is the primary memory management mechanism used by modern operating systems, but we will look at it in the next parts of this chapter. Today, we will focus on memory segmentation, which played an important role in earlier generations of x86 processors.
 
-`Paging` is a mechanism that translates a linear memory address to a physical address. If you have read the previous parts of this book, you may remember that we saw segmentation in real mode when physical addresses are calculated by shifting a segment register by four and adding an offset. We also saw segmentation in protected mode, where we used the descriptor tables and base addresses from descriptors with offsets to calculate the physical addresses. Now we will see paging in 64-bit mode.
+One of the fundamental data structures associated with memory segmentation is the **Global Descriptor Table**. Although most of the segmentation functionality is not used in 64-bit mode, the Global Descriptor Table has not disappeared from the architecture and still plays an important role in processor operations. Its descriptors no longer tell where memory segments are located, but, as we will see later, they still define whether code runs in 64-bit or compatibility mode and with which privilege level.
 
-As the Intel manual says:
+Our goal in this chapter is to understand what the Global Descriptor Table is, why it exists, how the processor uses it, and, of course, how all of this is implemented in the Linux kernel.
 
-> Paging provides a mechanism for implementing a conventional demand-paged, virtual-memory system where sections of a program's execution environment are mapped into physical memory as needed.
+## Memory segmentation in protected mode
 
-So... In this post I will try to explain the theory behind paging. Of course it will be closely related to the `x86_64` version of the Linux kernel, but we will not go into too much details (at least in this post).
+Before we start looking at memory segmentation, we need to know that x86 processors support several operating modes. As we saw in the chapter about the [boot process](../Booting/linux-bootstrap-1.md), the processor goes through three of them during boot:
 
-Enabling paging
---------------------------------------------------------------------------------
+- [Real mode](https://en.wikipedia.org/wiki/Real_mode)
+- [Protected mode](https://en.wikipedia.org/wiki/Protected_mode)
+- [Long mode](https://en.wikipedia.org/wiki/Long_mode)
 
-There are three paging modes:
+Memory segmentation works differently depending on the operating mode of the processor. You can find information about how memory segmentation works in **real mode** in the chapter describing the [Linux kernel boot process](../Booting/linux-bootstrap-1.md). Here, we will start with protected mode, since this is where the Global Descriptor Table is first introduced.
 
-* 32-bit paging;
-* PAE paging;
-* IA-32e paging.
+Compared to real mode, memory segmentation in protected mode is completely redesigned. Fixed 64 KB real mode segments are gone. Instead, each segment is now defined by a special data structure called a `Segment Descriptor` which specifies the properties of a memory segment. The segment descriptors are stored in a special structure called the **Global Descriptor Table** or **GDT**. 
 
-We will only explain the last mode here. To enable the `IA-32e paging` paging mode we need to do the following things:
+Whenever a segment register is loaded, the CPU consults the descriptor table to obtain information about the corresponding memory segment. But how does the CPU know where the Global Descriptor Table is located? The GDT is just a block of memory with its base address stored in a special CPU register called `gdtr`. In protected mode, this is a 48-bit register that consists of two parts:
 
-* set the `CR0.PG` bit;
-* set the `CR4.PAE` bit;
-* set the `IA32_EFER.LME` bit.
+- The size of the Global Descriptor Table in bytes minus one
+- The address of the Global Descriptor Table
 
-We already saw where those bits were set in [arch/x86/boot/compressed/head_64.S](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/boot/compressed/head_64.S):
+Later, we will see exactly how the Linux kernel builds and loads its GDT. For now, it's enough to know that the CPU provides a dedicated instruction to load the size and the address of the table into the `gdtr` register:
 
 ```assembly
-movl	$(X86_CR0_PG | X86_CR0_PE), %eax
-movl	%eax, %cr0
+lgdt gdt
 ```
 
-and
+So, the CPU always knows where to find the GDT, provided that its location has been loaded into the `gdtr` register.
 
-```assembly
-movl	$MSR_EFER, %ecx
-rdmsr
-btsl	$_EFER_LME, %eax
-wrmsr
-```
+## Segment descriptor structure
 
-Paging structures
---------------------------------------------------------------------------------
+As mentioned above, the GDT contains **segment descriptors** which describe memory segments. Now let's see what these segment descriptors look like. In protected mode, each descriptor is 64 bits in size. The general layout of a segment descriptor is shown below:
 
-Paging divides the linear address space into fixed-size pages. Pages can be mapped into the physical address space or external storage. This fixed size is `4096` bytes for the `x86_64` Linux kernel. To perform the translation from linear address to physical address, special structures are used. Every structure is `4096` bytes and contains `512` entries (this only for `PAE` and `IA32_EFER.LME` modes). Paging structures are hierarchical and the Linux kernel uses 4 level of paging in the `x86_64` architecture. The CPU uses a part of linear addresses to identify the entry in another paging structure which is at the lower level, physical memory region (`page frame`) or physical address in this region (`page offset`). The address of the top level paging structure located in the `cr3` register. We have already seen this in [arch/x86/boot/compressed/head_64.S](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/boot/compressed/head_64.S):
+![segment-descriptor](./images/segment-descriptor.svg)
 
-```assembly
-leal	pgtable(%ebx), %eax
-movl	%eax, %cr3
-```
+Do not worry! I know it may look a little bit intimidating at first glance, especially in comparison to the relatively simple addressing in real mode, but we will go through it in detail. We will start from the bottom, from right to left.
 
-We build the page table structures and put the address of the top-level structure in the `cr3` register. Here `cr3` is used to store the address of the top-level structure, the `PML4` or `Page Global Directory` as it is called in the Linux kernel. `cr3` is 64-bit register and has the following structure:
+The first field is `LIMIT 15:0`. It represents the first 16 bits of the segment limit. The second part is located at the bits `51:48`. As you may guess from the name of this field, it defines the upper boundary of a memory segment. With a 20-bit limit field, it may seem that the maximum size of a memory segment is limited to 1 MB, but this is not the case. The maximum size of a segment also depends on bit 55, called the granularity (`G`) bit:
 
-```
-63                  52 51                                                        32
- --------------------------------------------------------------------------------
-|                     |                                                          |
-|    Reserved MBZ     |            Address of the top level structure            |
-|                     |                                                          |
- --------------------------------------------------------------------------------
-31                                  12 11            5     4     3 2             0
- --------------------------------------------------------------------------------
-|                                     |               |  P  |  P  |              |
-|  Address of the top level structure |   Reserved    |  C  |  W  |    Reserved  |
-|                                     |               |  D  |  T  |              |
- --------------------------------------------------------------------------------
-```
+- If `G=0`, the value of the `LIMIT` field is interpreted in bytes.
+- If `G=1`, the value of the `LIMIT` field is interpreted in units of 4 KB.
 
-These fields have the following meanings:
+When the granularity bit is set, the processor shifts the value of the `LIMIT` field to the left by `12` bits and sets the lower `12` bits to `1`. Based on this, the maximum possible value of the effective segment limit is `0xffffffff`, which allows us to have memory segments up to 4 GB in size.
 
-* Bits 63:52 - reserved must be 0.
-* Bits 51:12 - stores the address of the top level paging structure;
-* Bits 11: 5 - reserved must be 0;
-* Bits 4 : 3 - PWT or Page-Level Writethrough and PCD or Page-level cache disable indicate. These bits control the way the page or Page Table is handled by the hardware cache;
-* Bits 2 : 0 - ignored;
+The next field after the `LIMIT` field is `BASE`. We can see that it is split into three parts:
 
-The linear address translation is following:
+- the first part occupies bits from `16` to `31`
+- the second part occupies bits from `32` to `39`
+- the last third part occupies bits from `56` to `63` 
 
-* A given linear address arrives to the [MMU](http://en.wikipedia.org/wiki/Memory_management_unit) instead of memory bus.
-* 64-bit linear address is split into some parts. Only low 48 bits are significant, it means that `2^48` or 256 TBytes of linear-address space may be accessed at any given time.
-* `cr3` register stores the address of the 4 top-level paging structure.
-* `47:39` bits of the given linear address store an index into the paging structure level-4, `38:30` bits store index into the paging structure level-3, `29:21` bits store an index into the paging structure level-2, `20:12` bits store an index into the paging structure level-1 and `11:0` bits provide the offset into the physical page in byte.
+Together, these three parts form a 32-bit value. Again, as you may guess from the name of this field, its purpose is to store the base address of a memory segment.
 
-schematically, we can imagine it like this:
+The remaining fields in a segment descriptor represent flags that control different aspects of a segment, such as the type of memory. Let's take a look at the description of these flags:
 
-![4-level paging](images/4_level_paging.png)
+| Flag    | Description                                                                                                                                         |
+|---------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
+| `Type`  | Describes the type of a memory segment.                                                                                                             |
+| `S`     | Distinguishes system segments from code and data segments.                                                                                          |
+| `DPL`   | Provides information about the privilege level of a segment. It can be a value from `0` to `3`, where `0` is the level with the highest privileges. |
+| `P`     | Tells the CPU whether a segment is present in memory.                                                                                               |
+| `AVL`   | Available for use by system software. It is ignored by the Linux kernel.                                                                            |
+| `L`     | Indicates whether a code segment contains 64-bit code.                                                                                              |
+| `D / B` | **Code segment:** sets the default size of instruction operands and addresses. `0` means 16-bit and `1` means 32-bit.                               |
+| `D / B` | **Stack segment:** sets the stack pointer size. `0` means a 16-bit `sp` register and `1` means a 32-bit `esp` register.                             |
+| `D / B` | **Expand-down data segment:** sets the highest valid offset in the segment. `0` means `0xFFFF` (64 KB) and `1` means `0xFFFFFFFF` (4 GB).           |
 
-Every access to a linear address is either a supervisor-mode access or a user-mode access. This access is determined by the `CPL` (current privilege level). If `CPL < 3` it is a supervisor mode access level, otherwise it is a user mode access level. For example, the top level page table entry contains access bits and has the following structure (See [arch/x86/include/asm/pgtable_types.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/include/asm/pgtable_types.h) for the bit offset definitions):
+If the `S` flag of a segment descriptor is set, the descriptor describes either a code or a data segment. Otherwise, it is a system descriptor. Unlike code and data segments, which are used to store instructions and data, system segments contain special data structures used by the processor. The x86 architecture defines two such system segments:
 
-```
-63  62                  52 51                                                    32
- --------------------------------------------------------------------------------
-| N |                     |                                                     |
-|   |     Available       |     Address of the paging structure on lower level  |
-| X |                     |                                                     |
- --------------------------------------------------------------------------------
-31                                              12 11  9 8 7 6 5   4   3 2 1     0
- --------------------------------------------------------------------------------
-|                                                |     | M |I| | P | P |U|W|    |
-| Address of the paging structure on lower level | AVL | B |G|A| C | W | | |  P |
-|                                                |     | Z |N| | D | T |S|R|    |
- --------------------------------------------------------------------------------
-```
+- Task State Segment
+- Local Descriptor Table
 
-Where:
+Besides system segment descriptors, system descriptors also include gate descriptors, but we will look at these in more detail later.
 
-* 63 bit - N/X bit (No Execute Bit) which presents ability to execute the code from physical pages mapped by the table entry;
-* 62:52 bits - ignored by CPU, used by system software;
-* 51:12 bits - stores physical address of the lower level paging structure;
-* 11: 9 bits - ignored by CPU;
-* MBZ - must be zero bits;
-* Ignored bits;
-* A - accessed bit indicates was physical page or page structure accessed;
-* PWT and PCD used for cache;
-* U/S - user/supervisor bit controls user access to all the physical pages mapped by this table entry;
-* R/W - read/write bit controls read/write access to all the physical pages mapped by this table entry;
-* P - present bit. Current bit indicates was page table or physical page loaded into primary memory or not.
+### Code and data segment types
 
-Ok, we know about the paging structures and their entries. Now let's see some details about 4-level paging in the Linux kernel.
+When the `S` flag is set, the highest-order bit of the `TYPE` field determines whether the descriptor describes a data or a code segment:
 
-Paging structures in the Linux kernel
---------------------------------------------------------------------------------
+- If this bit is clear, the descriptor describes a data segment.
+- Otherwise, it describes a code segment.
 
-As we've seen, the Linux kernel in `x86_64` uses 4-level page tables. Their names are:
+The remaining three bits of the `TYPE` field depend on the type of a segment.
 
-* Page Global Directory
-* Page Upper  Directory
-* Page Middle Directory
-* Page Table Entry
+For a data segment, they are interpreted as follows:
 
-After you've compiled and installed the Linux kernel, you can see the `System.map` file which stores the virtual addresses of the functions that are used by the kernel. For example:
+- `Accessed` - indicates whether the segment has been accessed. The processor sets this bit when a segment selector referring to this segment is loaded into a segment register. This means that the processor does not only read the GDT, but may also write to it.
+- `Write-Enable` - if set, the segment allows both read and write operations. Otherwise, it is read-only.
+- `Expansion-Direction` - if clear, the segment expands upwards and the segment limit defines the upper boundary of valid offsets. If set, the segment expands downwards and the segment limit defines the lower, exclusive boundary of valid offsets. Such segments are useful for stacks. Since the stack grows downwards, the operating system can make it larger by lowering the limit, without moving the data that is already on the stack.
 
-```
-$ grep "start_kernel" System.map
-ffffffff81efe497 T x86_64_start_kernel
-ffffffff81efeaa2 T start_kernel
-```
+For a code segment, these three bits are interpreted as follows:
 
-We can see `0xffffffff81efe497` here. I doubt you really have that much RAM installed. But anyway, `start_kernel` and `x86_64_start_kernel` will be executed. The address space in `x86_64` is `2^64` wide, but it's too large, that's why a smaller address space is used, only 48-bits wide. So we have a situation where the physical address space is limited to 48 bits, but addressing still performs with 64 bit pointers. How is this problem solved? Look at this diagram:
+- `Accessed` - has the same meaning as for a data segment.
+- `Read-Enable` - if set, the segment allows both execution and read operations. Otherwise, it is execute-only.
+- `Conforming` - determines whether execution can be transferred to a code segment from a less privileged code segment without changing the current privilege level.
 
-```
-0xffffffffffffffff  +-----------+
-                    |           |
-                    |           | Kernelspace
-                    |           |
-0xffff800000000000  +-----------+
-                    |           |
-                    |           |
-                    |   hole    |
-                    |           |
-                    |           |
-0x00007fffffffffff  +-----------+
-                    |           |
-                    |           |  Userspace
-                    |           |
-0x0000000000000000  +-----------+
-```
+In the tables below you can find full information about possible states of the flags for code and data segments.
 
-This solution is `sign extension`. Here we can see that the lower 48 bits of a virtual address can be used for addressing. Bits `63:48` can be either only zeroes or only ones. Note that the virtual address space is split into 2 parts:
+A data segment `Type` field:
 
-* Kernel space
-* Userspace
+| E (Expand-Down) | W (Writable) | A (Accessed) | Description                       |
+| --------------- | ------------ | ------------ | --------------------------------- |
+| 0               | 0            | 0            | Read-Only                         |
+| 0               | 0            | 1            | Read-Only, accessed               |
+| 0               | 1            | 0            | Read/Write                        |
+| 0               | 1            | 1            | Read/Write, accessed              |
+| 1               | 0            | 0            | Read-Only, expand-down            |
+| 1               | 0            | 1            | Read-Only, expand-down, accessed  |
+| 1               | 1            | 0            | Read/Write, expand-down           |
+| 1               | 1            | 1            | Read/Write, expand-down, accessed |
 
-Userspace occupies the lower part of the virtual address space, from `0x000000000000000` to `0x00007fffffffffff` and kernel space occupies the highest part from `0xffff8000000000` to `0xffffffffffffffff`. Note that bits `63:47` is 0 for userspace and 1 for kernel space. All addresses which are in kernel space and in userspace or in other words which higher `63:48` bits are zeroes or ones are called `canonical` addresses. There is a `non-canonical` area between these memory regions. Together these two memory regions (kernel space and user space) are exactly `2^48` bits wide. We can find the virtual memory map with 4 level page tables in the [Documentation/x86/x86_64/mm.txt](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/Documentation/x86/x86_64/mm.txt):
+A code segment `Type` field:
 
-```
-0000000000000000 - 00007fffffffffff (=47 bits) user space, different per mm
-hole caused by [48:63] sign extension
-ffff800000000000 - ffff87ffffffffff (=43 bits) guard hole, reserved for hypervisor
-ffff880000000000 - ffffc7ffffffffff (=64 TB) direct mapping of all phys. memory
-ffffc80000000000 - ffffc8ffffffffff (=40 bits) hole
-ffffc90000000000 - ffffe8ffffffffff (=45 bits) vmalloc/ioremap space
-ffffe90000000000 - ffffe9ffffffffff (=40 bits) hole
-ffffea0000000000 - ffffeaffffffffff (=40 bits) virtual memory map (1TB)
-... unused hole ...
-ffffec0000000000 - fffffc0000000000 (=44 bits) kasan shadow memory (16TB)
-... unused hole ...
-ffffff0000000000 - ffffff7fffffffff (=39 bits) %esp fixup stacks
-... unused hole ...
-ffffffff80000000 - ffffffffa0000000 (=512 MB)  kernel text mapping, from phys 0
-ffffffffa0000000 - ffffffffff5fffff (=1525 MB) module mapping space
-ffffffffff600000 - ffffffffffdfffff (=8 MB) vsyscalls
-ffffffffffe00000 - ffffffffffffffff (=2 MB) unused hole
-```
+| C (Conforming) | R (Readable) | A (Accessed) | Description                        |
+| -------------- | ------------ | ------------ | ---------------------------------- |
+| 0              | 0            | 0            | Execute-Only                       |
+| 0              | 0            | 1            | Execute-Only, accessed             |
+| 0              | 1            | 0            | Execute/Read                       |
+| 0              | 1            | 1            | Execute/Read, accessed             |
+| 1              | 0            | 0            | Execute-Only, conforming           |
+| 1              | 1            | 0            | Execute/Read, conforming           |
+| 1              | 0            | 1            | Execute-Only, conforming, accessed |
+| 1              | 1            | 1            | Execute/Read, conforming, accessed |
 
-We can see here the memory map for user space, kernel space and the non-canonical area in-between them. The user space memory map is simple. Let's take a closer look at the kernel space. We can see that it starts from the guard hole which is reserved for the hypervisor. We can find the definition of this guard hole in [arch/x86/include/asm/page_64_types.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/arch/x86/include/asm/page_64_types.h):
+## Segment selector structure
 
+So far, we have looked at how a segment descriptor defines the properties of a memory segment - its base, limit, type, and different flags. But how does the CPU actually refer to one of these descriptors during execution? Just like in real mode - using segment registers. The difference is in how the CPU interprets their value. In real mode, it multiplies the value by 16 to get the base address of a segment. In protected mode, the value is a segment selector that points to a segment descriptor. Each segment descriptor has an associated segment selector which is a 16-bit structure:
+
+![segment-selector](./images/segment-selector.svg)
+
+The meaning of the fields is:
+
+| Field   | Description                                                                                                                   |
+|---------|-------------------------------------------------------------------------------------------------------------------------------|
+| `Index` | The entry number of the descriptor in the descriptor table.                                                                   |
+| `TI`    | Indicates where to search for the descriptor. `0` means the Global Descriptor Table and `1` means the Local Descriptor Table. |
+| `RPL`   | The privilege level requested by the selector.                                                                                |
+
+When a program running in protected mode references memory, it specifies a segment and an offset within this segment. The CPU turns this pair into a single 32-bit address called a linear address. If paging is disabled, the linear address is used as the physical address. Otherwise, paging translates it into a physical address, as we will see in one of the next parts. The CPU takes the following steps to get a linear address:
+
+1. A segment selector is loaded into one of the segment registers.
+2. The CPU tries to find an associated segment descriptor in the Global Descriptor Table based on the `Index` value from the segment selector. If the descriptor was found, it is loaded into a special hidden part of this segment register.
+3. The linear address will be the base address from the segment descriptor plus the offset from the instruction pointer or memory location referenced within an executed instruction.
+
+## Global Descriptor Table in 64-bit mode
+
+Now that we know how segmentation works in protected mode, let's see what changes when the processor switches to 64-bit mode.
+
+Unlike in protected mode, most of the memory segmentation functionality is not used in 64-bit mode. The processor no longer performs segment limit checks. The base addresses of the segments associated with the `cs`, `ds`, `es` and `ss` segment registers are treated as zero, regardless of the values stored in the corresponding segment descriptors. There are two exceptions to this rule: the `fs` and `gs` segment registers. The base addresses associated with these registers can still have non-zero values and are taken into account during address calculation. As we will see later, the Linux kernel makes use of this functionality.
+
+At this point, you may wonder why we still need the Global Descriptor Table if most of the memory segmentation functionality is disabled. The answer is that, besides defining the location and size of memory segments, segment descriptors contain other information that is still important in 64-bit mode.
+
+The most important part of this information is in the code segment descriptor. The `L` flag tells the processor how to execute code from the segment. If the flag is set, the code is executed in 64-bit mode. Otherwise, the processor executes it in compatibility mode, which allows running 32-bit programs under a 64-bit kernel.
+
+In compatibility mode, the `D` flag has the same meaning as in protected mode. In 64-bit mode, `D` must be clear, since the combination `L=1` and `D=1` is reserved. The `DPL` field also retains its meaning, as the processor checks privilege levels in the same way as in protected mode.
+
+The `fs` and `gs` segments, which we mentioned above, are a special case. Loading a segment selector into one of these registers still takes the base address from the segment descriptor, but only 32 bits of it, since this is the size of the `BASE` field. To set a full 64-bit base address, the kernel writes it to the `IA32_FS_BASE` or `IA32_GS_BASE` [model-specific registers](https://en.wikipedia.org/wiki/Model-specific_register), which are mapped to the hidden base part of the `fs` and `gs` registers.
+
+Another important change concerns the system descriptors that we have seen above. A Task State Segment or a Local Descriptor Table can be located anywhere in the 64-bit address space, so a 32-bit `BASE` field is not enough to describe it. That is why in 64-bit mode these descriptors are expanded to 16 bytes and occupy two entries in the Global Descriptor Table. The first 8 bytes have almost the same format as a usual segment descriptor, and the next 8 bytes contain the upper 32 bits of the base address followed by reserved bits:
+
+![system-segment-descriptor](./images/system-segment-descriptor.svg)
+
+The last change concerns the `gdtr` register itself. In 64-bit mode, the address of the Global Descriptor Table is 64 bits wide, so the register is expanded from 48 to 80 bits: 16 bits for the size of the table and 64 bits for its address.
+
+Compared to protected mode, the GDT in 64-bit mode is small and simple. As we mentioned at the beginning, most of its descriptors no longer describe where a segment is located in memory. Instead, they define in which mode the code should run and with which privilege level.
+
+## Global Descriptor Table in the Linux kernel
+
+After we saw the structure of the Global Descriptor Table and how it is used by the processor in different operating modes, I think it is finally time to see how the kernel builds and manages the GDT.
+
+The Linux kernel builds and loads a GDT for the first time right before switching to protected mode. Yes, I said "for the first time" because the kernel can load or reload the GDT multiple times. For example, it loads its own GDT when the bootloader passes control to the kernel directly in protected or long mode. If you have read the chapter about the Linux kernel boot process, you should already know this. If not, I highly recommend doing so. You can find more information in the [Kernel booting process - Part 3](../Booting/linux-bootstrap-3.md) and the following parts of that chapter. Here, we will only take a closer look at the structures that the kernel uses to load and manage the GDT.
+
+The core structure here is the `desc_struct`, defined in the [arch/x86/include/asm/desc_defs.h](https://github.com/torvalds/linux/blob/master/arch/x86/include/asm/desc_defs.h) header file. This structure represents an 8-byte segment descriptor and, as you may have already guessed, its fields correspond to the fields of the segment descriptor that we looked at earlier. This structure looks like this:
+
+<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/include/asm/desc_defs.h#L66-L71 -->
 ```C
-#define __PAGE_OFFSET _AC(0xffff880000000000, UL)
+struct desc_struct {
+	u16	limit0;
+	u16	base0;
+	u16	base1: 8, type: 4, s: 1, dpl: 2, p: 1;
+	u16	limit1: 4, avl: 1, l: 1, d: 1, g: 1, base2: 8;
+} __attribute__((packed));
 ```
 
-Previously this guard hole and `__PAGE_OFFSET` was from `0xffff800000000000` to `0xffff87ffffffffff` to prevent access to non-canonical area, but was later extended by 3 bits for the hypervisor.
+The base and the limit are split into several fields, just like in the segment descriptor. The rest of the fields have the same names as the flags we looked at above. The Global Descriptor Table is just an array of such structures:
 
-Next is the lowest usable address in kernel space - `ffff880000000000`. This virtual memory region is for direct mapping of all the physical memory. After the memory space which maps all the physical addresses, the guard hole. It needs to be between the direct mapping of all the physical memory and the vmalloc area. After the virtual memory map for the first terabyte and the unused hole after it, we can see the `kasan` shadow memory. It was added by [commit](https://github.com/torvalds/linux/commit/ef7f0d6a6ca8c9e4b27d78895af86c2fbfaeedb2) and provides the kernel address sanitizer. After the next unused hole we can see the `esp` fixup stacks (we will talk about it in other parts of this book) and the start of the kernel text mapping from the physical address - `0`. We can find the definition of this address in the same file as the `__PAGE_OFFSET`:
-
+<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/include/asm/desc.h#L44-L48 -->
 ```C
-#define __START_KERNEL_map      _AC(0xffffffff80000000, UL)
+struct gdt_page {
+	struct desc_struct gdt[GDT_ENTRIES];
+} __attribute__((aligned(PAGE_SIZE)));
+
+DECLARE_PER_CPU_PAGE_ALIGNED(struct gdt_page, gdt_page);
 ```
 
-Usually kernel's `.text` starts here with the [`CONFIG_PHYSICAL_START`](https://github.com/torvalds/linux/blob/master/arch/x86/Kconfig) offset. We have seen it in the post about [ELF64](https://github.com/0xAX/linux-insides/blob/master/Toolchain/linux-toolchain-3.md):
+The GDT has `16` entries on x86_64 specified by the `GDT_ENTRIES` macro. The second important point is that the `gdt_page` variable is not a single global table but a per-CPU variable, so every processor in the system gets its own copy of the GDT. This is needed because some entries, like the Task State Segment descriptor, are different for each CPU.
 
-```
-readelf -s vmlinux | grep ffffffff81000000
-     1: ffffffff81000000     0 SECTION LOCAL  DEFAULT    1
- 65099: ffffffff81000000     0 NOTYPE  GLOBAL DEFAULT    1 _text
- 90766: ffffffff81000000     0 NOTYPE  GLOBAL DEFAULT    1 startup_64
-```
+How does a processor know where its own copy is located? As we already know, the CPU finds the GDT through the `gdtr` register. The value that the kernel loads into it with the `lgdt` instruction is represented by the `desc_ptr` structure:
 
-Here I check `vmlinux` with `CONFIG_PHYSICAL_START` is `0x1000000`. So we have the start point of the kernel `.text` - `0xffffffff80000000` and offset - `0x1000000`, the resulted virtual address will be `0xffffffff80000000 + 1000000 = 0xffffffff81000000`.
-
-After the kernel `.text` region there is the virtual memory region for kernel module, `vsyscalls` and an unused hole of 2 megabytes.
-
-We've seen how virtual memory map in the kernel is laid out and how a virtual address is translated into a physical one. Let's take the following address as example:
-
-```
-0xffffffff81000000
+<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/include/asm/desc_defs.h#L164-L167 -->
+```C
+struct desc_ptr {
+	unsigned short size;
+	unsigned long address;
+} __attribute__((packed)) ;
 ```
 
-In binary it will be:
+The two fields of this structure correspond to the two parts of the `gdtr` register:
 
+- the size of the table minus one
+- the address of the table
+
+The [`packed`](https://www.gnu.org/software/c-intro-and-ref/manual/html_node/Packed-Structures.html) attribute tells the compiler not to add any padding between the fields. Without it, the address would be aligned to 8 bytes and the structure would no longer match the 80-bit `gdtr` register that the `lgdt` instruction loads. Let's take a look at how the kernel fills this structure and loads the GDT of a given processor:
+
+<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/cpu/common.c#L760-L767 -->
+```C
+void load_direct_gdt(int cpu)
+{
+	struct desc_ptr gdt_descr;
+
+	gdt_descr.address = (long)get_cpu_gdt_rw(cpu);
+	gdt_descr.size = GDT_SIZE - 1;
+	load_gdt(&gdt_descr);
+}
 ```
-1111111111111111 111111111 111111110 000001000 000000000 000000000000
-      63:48        47:39     38:30     29:21     20:12      11:0
+
+The implementation of this function is pretty simple. It gets the address of the given processor's copy of the GDT using the `get_cpu_gdt_rw()` function, calculates the size of the table minus one, and puts both values into the `desc_ptr` structure. The last step is to call `load_gdt()`, which executes the `lgdt` instruction to load the size and the address of the table into the `gdtr` register.
+
+The kernel knows how to load the GDT, but before it loads anything, the GDT must be filled with descriptors. To initialize the code and data descriptors, the kernel uses the `GDT_ENTRY_INIT` macro:
+
+<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/include/asm/desc_defs.h#L73-L88 -->
+```C
+#define GDT_ENTRY_INIT(flags, base, limit)			\
+	{							\
+		.limit0		= ((limit) >>  0) & 0xFFFF,	\
+		.limit1		= ((limit) >> 16) & 0x000F,	\
+		.base0		= ((base)  >>  0) & 0xFFFF,	\
+		.base1		= ((base)  >> 16) & 0x00FF,	\
+		.base2		= ((base)  >> 24) & 0x00FF,	\
+		.type		= ((flags) >>  0) & 0x000F,	\
+		.s		= ((flags) >>  4) & 0x0001,	\
+		.dpl		= ((flags) >>  5) & 0x0003,	\
+		.p		= ((flags) >>  7) & 0x0001,	\
+		.avl		= ((flags) >> 12) & 0x0001,	\
+		.l		= ((flags) >> 13) & 0x0001,	\
+		.d		= ((flags) >> 14) & 0x0001,	\
+		.g		= ((flags) >> 15) & 0x0001,	\
+	}
 ```
 
-This virtual address is split in parts as described above:
+The macro takes the flags, the base address and the limit of a segment and spreads them over the fields of the `desc_struct` structure. Each field gets its part of a value with a simple shift and mask. For example, the lower 16 bits of the base go to `base0`, the next 8 bits go to `base1`, and the last 8 bits go to `base2`.
 
-* `63:48` - bits not used;
-* `47:39` - bits store an index into the paging structure level-4;
-* `38:30` - bits store index into the paging structure level-3;
-* `29:21` - bits store an index into the paging structure level-2;
-* `20:12` - bits store an index into the paging structure level-1;
-* `11:0`  - bits provide the offset into the physical page in byte.
+The flags for the code and data descriptors are built from the following macros, defined in the same header file:
 
-That is all. Now you know a little about theory of `paging` and we can go ahead in the kernel source code and see the first initialization steps.
+<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/include/asm/desc_defs.h#L40-L43 -->
+```C
+#define _DESC_DATA		(_DESC_S | _DESC_PRESENT | _DESC_ACCESSED | \
+				 _DESC_DATA_WRITABLE)
+#define _DESC_CODE		(_DESC_S | _DESC_PRESENT | _DESC_ACCESSED | \
+				 _DESC_CODE_READABLE | _DESC_CODE_EXECUTABLE)
+```
 
-Conclusion
---------------------------------------------------------------------------------
+If we compare these flags with the tables above, we can see that out of all possible types, the kernel uses only two:
 
-It's the end of this short part about paging theory. Of course this post doesn't cover every detail of paging, but soon we'll see in practice how the Linux kernel builds paging structures and works with them.
+- `Execute/Read, accessed` for code segments
+- `Read/Write, accessed` for data segments
 
-**Please note that English is not my first language and I am really sorry for any inconvenience. If you've found any mistakes please send me PR to [linux-insides](https://github.com/0xAX/linux-insides).**
+The kernel also sets the `Accessed` bit itself, so the processor does not have to write it to the GDT.
 
-Links
---------------------------------------------------------------------------------
+With all of this, every processor gets its own GDT, filled with descriptors and loaded into its `gdtr` register. To use a descriptor from this table, the kernel needs a segment selector that points to it. The selectors for the kernel and user space segments are defined in the [arch/x86/include/asm/segment.h](https://github.com/torvalds/linux/blob/master/arch/x86/include/asm/segment.h) header file:
 
-* [Paging on Wikipedia](http://en.wikipedia.org/wiki/Paging)
-* [Intel 64 and IA-32 architectures software developer's manual volume 3A](http://www.intel.com/content/www/us/en/processors/architectures-software-developer-manuals.html)
-* [MMU](http://en.wikipedia.org/wiki/Memory_management_unit)
-* [ELF64](https://github.com/0xAX/linux-insides/blob/master/Toolchain/linux-toolchain-3.md)
-* [Documentation/x86/x86_64/mm.txt](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/Documentation/x86/x86_64/mm.txt)
-* [Last part - Kernel booting process](https://0xax.gitbook.io/linux-insides/summary/booting/linux-bootstrap-5)
+<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/include/asm/segment.h#L206-L218 -->
+```C
+/*
+ * Segment selector values corresponding to the above entries:
+ *
+ * Note, selectors also need to have a correct RPL,
+ * expressed with the +3 value for user-space selectors:
+ */
+#define __KERNEL32_CS			(GDT_ENTRY_KERNEL32_CS*8)
+#define __KERNEL_CS			(GDT_ENTRY_KERNEL_CS*8)
+#define __KERNEL_DS			(GDT_ENTRY_KERNEL_DS*8)
+#define __USER32_CS			(GDT_ENTRY_DEFAULT_USER32_CS*8 + 3)
+#define __USER_DS			(GDT_ENTRY_DEFAULT_USER_DS*8 + 3)
+#define __USER_CS			(GDT_ENTRY_DEFAULT_USER_CS*8 + 3)
+#define __CPUNODE_SEG			(GDT_ENTRY_CPUNODE*8 + 3)
+```
+
+The value of each selector is built from the index of its entry in the GDT. Multiplying the index by `8` shifts it three bits to the left, past the `TI` and `RPL` fields that we saw in the segment selector figure. This leaves `TI` clear, so the selector refers to the GDT. For the user space selectors, the kernel also adds `3`, which sets `RPL` to the lowest privilege level. For example, the kernel code segment selector `__KERNEL_CS` is `0x10`, while the user space code segment selector `__USER_CS` is `0x33`.
+
+These are the most crucial structures and macros that the kernel needs to build and load the GDT. There are a few more details in the implementation, but with what we have learned so far, the rest of the code should be much easier to understand.
+
+Of course, we have not covered every detail of segmentation in the x86 architecture. If you are curious to learn more, I would recommend reading sections 3.4 and 3.5 of the [Intel Software Developer's Manual](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html), Volume 3A.
+
+## Conclusion
+
+This is the end of the first part about x86_64 fundamentals. If you have questions or suggestions, feel free to ping me on X - [0xAX](https://twitter.com/0xAX), drop me an [email](mailto:anotherworldofworld@gmail.com), or just create an [issue](https://github.com/0xAX/linux-insides/issues/new).
+
+In the next part, we will look at the Interrupt Descriptor Table.
+
+## Links
+
+Here is the list of the links that you may find useful during reading of this part:
+
+- [x86_64](https://en.wikipedia.org/wiki/X86-64)
+- [Memory segmentation](https://en.wikipedia.org/wiki/Memory_segmentation)
+- [Paging](https://en.wikipedia.org/wiki/Memory_paging)
+- [Real mode](https://en.wikipedia.org/wiki/Real_mode)
+- [Protected mode](https://en.wikipedia.org/wiki/Protected_mode)
+- [Long mode](https://en.wikipedia.org/wiki/Long_mode)
+- [Model-specific register](https://en.wikipedia.org/wiki/Model-specific_register)
+- [GCC packed structures](https://www.gnu.org/software/c-intro-and-ref/manual/html_node/Packed-Structures.html)
+- [Linux kernel boot process](../Booting/linux-bootstrap-1.md)
+- [Kernel booting process - Part 3](../Booting/linux-bootstrap-3.md)

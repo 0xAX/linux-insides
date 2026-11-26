@@ -114,7 +114,7 @@ SYM_DATA_START_LOCAL(gdt64)
 SYM_DATA_END(gdt64)
 ```
 
-The single difference is that `lgdt` in `64-bit` mode loads `GDTR` register with size `10` bytes. In comparison, in `32-bit`, the size of `GDTR` is `6` bytes. To load the new Global Descriptor Table, the kernel writes its address to the `GDTR` register using the `lgdt` instruction:
+The single difference is that `lgdt` in `64-bit` mode loads [`gdtr` register with size `10` bytes](../X86/linux-x86-1.md#global-descriptor-table-in-64-bit-mode). In comparison, in `32-bit`, the size of `gdtr` is `6` bytes. To load the new Global Descriptor Table, the kernel writes its size and address to the `gdtr` register using the `lgdt` instruction:
 
 <!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/boot/compressed/head_64.S#L361-L372 -->
 ```assembly
@@ -503,7 +503,7 @@ The kernel entrypoint is the `startup_64` function from [arch/x86/kernel/head_64
 
 ## Conclusion
 
-This is the end of the fifth part about Linux kernel insides. If you have questions or suggestions, feel free ping me on X - [0xAX](https://twitter.com/0xAX), drop me an [email](mailto:anotherworldofworld@gmail.com), or just create an [issue](https://github.com/0xAX/linux-insides/issues/new).
+This is the end of the fifth part about Linux kernel insides. If you have questions or suggestions, feel free to ping me on X - [0xAX](https://twitter.com/0xAX), drop me an [email](mailto:anotherworldofworld@gmail.com), or just create an [issue](https://github.com/0xAX/linux-insides/issues/new).
 
 ## Links
 
