@@ -115,7 +115,7 @@ With the `gs` register zeroed out, the kernel can now turn its attention to anot
 
 ## Setup of the kernel GDT
 
-The next step is the setup of the kernel [Global Descriptor Table](https://en.wikipedia.org/wiki/Global_Descriptor_Table). Yes, yes. I can imagine how you will exclaim - how, again? Yes, again, and it is not even the last time.
+The next step is the setup of the kernel [Global Descriptor Table](../X86/linux-x86-1.md). Yes, yes. I can imagine how you will exclaim - how, again? Yes, again, and it is not even the last time.
 
 The Global Descriptor Table (specified by the `gdt64` symbol) that we saw in the part about the [Linux kernel boot process](../Booting/linux-bootstrap-5.md) is a temporary table used only during decompression. The kernel cannot keep using it for two reasons. First, the decompressor's GDT is located in the decompressor's memory, which will not be mapped after the kernel switches to its own page tables. Second, each CPU needs its own GDT. The reason is that each CPU uses its own task-state segment, and the GDT entry for that segment must point to CPU-local data. The task-state segment holds the stack information that the processor uses when entering the kernel from user mode and when handling exceptions. For these reasons, the kernel loads a per-CPU Global Descriptor Table defined in [arch/x86/kernel/cpu/common.c](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/cpu/common.c), which contains the full set of segments needed by the kernel.
 
@@ -214,7 +214,7 @@ void __init startup_64_setup_gdt_idt(void)
 }
 ```
 
-The `gdt_page` itself is defined in [arch/x86/kernel/cpu/common.c](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/cpu/common.c) and contains the segment descriptors we mentioned above:
+The [`gdt_page`](../X86/linux-x86-1.md#global-descriptor-table-in-the-linux-kernel) itself is defined in [arch/x86/kernel/cpu/common.c](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/cpu/common.c) and contains the segment descriptors we mentioned above:
 
 <!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/cpu/common.c#L211-L226 -->
 ```C
@@ -617,7 +617,7 @@ Then, the kernel performs the actual flush. It reads `cr4`, masks it to keep onl
 
 With `cr4` configured and the TLB flushed, the kernel is almost ready to leave assembly behind and enter C code. But first, there is a familiar pattern here. Just as it had to load the GDT and stack earlier while running on identity-mapped pages, it must reload them again now that the kernel runs at its high virtual addresses.
 
-The stack pointer is updated to a proper kernel stack. On the current boot CPU, this is the init task's stack. On secondary CPUs it will be the current task's per-CPU stack. The Global Descriptor Table is loaded again... yes, again. The first load used the identity-mapped address of `gdt_page`, but now the GDTR must point to the proper virtual address of the GDT. The Interrupt Descriptor Table is reloaded too for the same reason. But since it is empty, for now we will skip it.
+The stack pointer is updated to a proper kernel stack. On the current boot CPU, this is the init task's stack. On secondary CPUs it will be the current task's per-CPU stack. The Global Descriptor Table is loaded again... yes, again. The first load used the identity-mapped address of `gdt_page`, but now the `gdtr` register must point to the proper virtual address of the GDT. The Interrupt Descriptor Table is reloaded too for the same reason. But since it is empty, for now we will skip it.
 
 With all of that done, the kernel is ready to make the jump:
 
@@ -649,6 +649,7 @@ Here is the list of the links that you may find useful when reading this chapter
 - [Real mode](https://en.wikipedia.org/wiki/Real_mode)
 - [Protected mode](https://en.wikipedia.org/wiki/Protected_mode)
 - [Long mode](https://en.wikipedia.org/wiki/Long_mode)
+- [Global Descriptor Table](../X86/linux-x86-1.md)
 - [GNU linker documentation](https://ftp.gnu.org/old-gnu/Manuals/ld-2.9.1/html_node/ld_21.html)
 - [Paging](https://en.wikipedia.org/wiki/Memory_paging)
 - [Model-specific register](https://en.wikipedia.org/wiki/Model-specific_register)
