@@ -225,7 +225,7 @@ This function has two branches, and the compiler picks one of them at compile ti
 
 In our case, `idt_setup_from_table` passes `t->vector` as the number of the bit. This value is read from a table while the loop runs, so the compiler cannot know it in advance, and `__builtin_constant_p(nr)` returns `0`. But this is not always the case. Very often, the number of the bit is just a named constant. For example, the [EFI](https://en.wikipedia.org/wiki/UEFI) code marks that the EFI runtime services can be used like this:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/platform/efi/efi.c#L498-L498 -->
+<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/platform/efi/efi.c#L532-L532 -->
 ```C
 	set_bit(EFI_RUNTIME_SERVICES, &efi.flags);
 ```
