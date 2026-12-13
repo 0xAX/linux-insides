@@ -144,3 +144,4 @@ Special thanks to all the people who helped to develop this project:
 * [kianmeng](https://github.com/kianmeng)
 * [qodroi](https://github.com/qodroi)
 * [dajiaohuang](https://github.com/dajiaohuang)
+* [NginxL](https://github.com/NginxL)
