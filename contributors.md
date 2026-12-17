@@ -2,6 +2,7 @@
 
 Special thanks to all the people who helped to develop this project:
 
+* [Camille Onoda](https://github.com/CamilleOnoda)
 * [Akash Shende](https://github.com/akash0x53)
 * [Jakub Kramarz](https://github.com/jkramarz)
 * [ckrooss](https://github.com/ckrooss)
