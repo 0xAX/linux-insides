@@ -59,6 +59,7 @@ Thanks to the volunteers, the posts about Linux are translated into different la
 
   * [Brazilian Portuguese](https://github.com/mauri870/linux-insides)
   * [Chinese](https://github.com/hust-open-atom-club/linux-insides-zh)
+  * [French](https://github.com/CamilleOnoda/linux-insides-fr)
   * [Japanese](https://github.com/tkmru/linux-insides-ja)
   * [Korean](https://github.com/junsooo/linux-insides-ko)
   * [Russian](https://github.com/proninyaroslav/linux-insides-ru)
