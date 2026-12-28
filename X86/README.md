@@ -50,4 +50,4 @@ The topics in this chapter are independent of one another, so you can read the s
 
 ## Kernel version
 
-This chapter corresponds to `Linux kernel v7.3.0`.
+This chapter corresponds to `Linux kernel v7.4.0`.
