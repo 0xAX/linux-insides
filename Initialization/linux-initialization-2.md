@@ -18,7 +18,7 @@ The assembly code is now behind us, and we are back in C. The kernel is still fa
 
 But before we reach the initialization of the Interrupt Descriptor Table, the kernel has a few smaller tasks to finish. The first C code starts with build-time sanity checks:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L228-L236 -->
+<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L225-L233 -->
 ```C
 	BUILD_BUG_ON(MODULES_VADDR < __START_KERNEL_map);
 	BUILD_BUG_ON(MODULES_VADDR - __START_KERNEL_map < KERNEL_IMAGE_SIZE);
@@ -35,7 +35,7 @@ The `BUILD_BUG_ON` macro validates its condition at compile time. If the conditi
 
 The next step after these sanity checks is quite interesting. Did you know that accessing a CPU register can be more expensive than accessing memory? If you have not spent much time with system programming or reading Intel manuals from cover to cover, this statement may sound surprising. The next function after the sanity checks is a good example of such a case:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L238-L238 -->
+<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L235-L235 -->
 ```C
 	cr4_init_shadow();
 ```
@@ -102,7 +102,7 @@ Starting from this point on, only the kernel high mapping is left in `early_top_
 
 The next thing to clear is the kernel's [BSS](https://en.wikipedia.org/wiki/.bss) section. As the name of this function suggests, the `clear_bss` function zeroes it:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L177-L183 -->
+<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L174-L180 -->
 ```C
 void __init clear_bss(void)
 {
@@ -144,7 +144,7 @@ Both of these regions are reserved in the kernel's [linker script](https://githu
 
 The next structure that has to be cleared is the final top-level page table that the Linux kernel will switch to for normal operation:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L251-L255 -->
+<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L248-L252 -->
 ```C
 	/*
 	 * This needs to happen *before* kasan_early_init() because latter maps stuff
@@ -176,7 +176,7 @@ This identity mapping was needed during the switch to long mode and to the high 
 
 So even after the identity mapping is gone from the page tables, stale translations for it might still be cached. To get rid of them, the kernel forces a flush of the global entries with the `__native_tlb_flush_global` function:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L274-L274 -->
+<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L271-L271 -->
 ```C
 	__native_tlb_flush_global(this_cpu_read(cpu_tlbstate.cr4));
 ```
@@ -283,7 +283,7 @@ When the handler finishes its job, it returns with the special `iretq` instructi
 
 With the theory behind us, let's return to the kernel code. We stopped in the `x86_64_start_kernel` function, right before the call of:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L276-L276 -->
+<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/arch/x86/kernel/head64.c#L273-L273 -->
 ```C
 	idt_setup_early_handler();
 ```
@@ -554,7 +554,7 @@ Now we know how the Linux kernel can recover from selected exceptions without ch
 
 We have finished the main goal of this chapter, setting up the Interrupt Descriptor Table. Only a few architecture-specific steps remain before we reach the generic kernel entry point from [init/main.c](https://github.com/torvalds/linux/blob/master/init/main.c):
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/init/main.c#L1056-L1057 -->
+<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/init/main.c#L1048-L1049 -->
 ```C
 asmlinkage __visible __init __no_sanitize_address __noreturn __no_stack_protector
 void start_kernel(void)
