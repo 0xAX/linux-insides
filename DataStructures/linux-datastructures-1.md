@@ -145,7 +145,7 @@ The second line of the macro does the actual job. Using the [offsetof](https://e
 
 And that is basically it! Abstractly, the `container_of` macro allows us to get the address of a structure when we know the address of one of its fields. Putting this logic into the context of linked lists, this is nothing more than obtaining the actual list entry from a pointer to its embedded list node:
 
-<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/include/linux/list.h#L641-L648 -->
+<!-- https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/include/linux/list.h#L646-L653 -->
 ```C
 /**
  * list_entry - get the struct for this entry
