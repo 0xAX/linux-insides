@@ -53,7 +53,9 @@ struct task_struct init_task = INIT_TASK(init_task);
 
 where `task_struct` stores all the information about a process. I will not explain this structure in this book because it's very big. You can find its definition in [include/linux/sched.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/sched.h#L1278). At this moment `task_struct` contains more than `100` fields! Although you will not see the explanation of the `task_struct` in this book, we will use it very often since it is the fundamental structure which describes the `process` in the Linux kernel. I will describe the meaning of the fields of this structure as we meet them in practice.
 
-You can see the definition of the `init_task` and it is initialized by the `INIT_TASK` macro. This macro is from [include/linux/init_task.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/init_task.h) and it just fills the `init_task` with the values for the first process. For example it sets:
+If you are following along with a newer kernel, look in [init/init_task.c](https://github.com/torvalds/linux/blob/v4.16/init/init_task.c#L49-L65). Starting with Linux 4.16, the fields of `init_task` are initialized directly in that file. For instance, you can find `.flags = PF_KTHREAD` in the initializer itself.
+
+In the [kernel revision used here](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/init/init_task.c#L19), the `INIT_TASK` macro from [include/linux/init_task.h](https://github.com/torvalds/linux/blob/16f73eb02d7e1765ccab3d2018e0bd98eb93d973/include/linux/init_task.h) supplies the initial values. For example, it sets:
 
 * init process state to zero or `runnable`. A runnable process is one which is waiting only for a CPU to run on;
 * init process flags - `PF_KTHREAD` which means - kernel thread;

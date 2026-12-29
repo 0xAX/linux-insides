@@ -145,3 +145,4 @@ Special thanks to all the people who helped to develop this project:
 * [kianmeng](https://github.com/kianmeng)
 * [qodroi](https://github.com/qodroi)
 * [dajiaohuang](https://github.com/dajiaohuang)
+* [CHMU8](https://github.com/CHMU8)
